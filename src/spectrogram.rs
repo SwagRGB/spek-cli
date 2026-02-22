@@ -374,3 +374,71 @@ fn hex_to_rgb(hex: &str) -> [u8; 3] {
         [0, 0, 0]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ColorConfig, ColorStop, Config, DefaultSettings};
+
+    fn grayscale_config() -> Config {
+        Config {
+            defaults: DefaultSettings::default(),
+            colors: ColorConfig {
+                stops: vec![
+                    ColorStop {
+                        position: 0.0,
+                        color: "#000000".to_string(),
+                    },
+                    ColorStop {
+                        position: 1.0,
+                        color: "#FFFFFF".to_string(),
+                    },
+                ],
+            },
+            font_path: None,
+        }
+    }
+
+    #[test]
+    fn rolloff_resampling_includes_final_frame_at_right_edge() {
+        let stft = StftResult {
+            magnitudes: vec![
+                vec![1.0, 0.0, 0.0, 0.0],
+                vec![0.0, 1.0, 0.0, 0.0],
+                vec![0.0, 0.0, 1.0, 0.0],
+                vec![0.0, 0.0, 0.0, 1.0],
+                vec![0.0, 0.0, 1.0, 0.0],
+            ],
+            num_time_frames: 5,
+            num_freq_bins: 4,
+        };
+
+        let rolloff = compute_spectral_rolloff(&stft, 48_000, 3);
+        assert_eq!(rolloff.len(), 3);
+
+        // Rightmost output pixel should sample the final STFT frame.
+        let nyquist = 24_000.0f32;
+        let expected_last = (2.0 / 4.0) * nyquist;
+        assert!((rolloff[2] - expected_last).abs() < 1.0);
+    }
+
+    #[test]
+    fn rendered_rightmost_column_maps_to_final_time_frame() {
+        let stft = StftResult {
+            magnitudes: vec![
+                vec![0.1, 0.1],
+                vec![0.2, 0.2],
+                vec![1.0, 1.0],
+            ],
+            num_time_frames: 3,
+            num_freq_bins: 2,
+        };
+        let cfg = grayscale_config();
+
+        let img = render_spectrogram(&stft, 48_000, 2, 1, &cfg, true, true).unwrap();
+        let left = img.get_pixel(0, 0).0[0];
+        let right = img.get_pixel(1, 0).0[0];
+
+        assert!(right > left, "right edge should reflect the final, stronger frame");
+    }
+}

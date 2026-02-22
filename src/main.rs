@@ -75,6 +75,16 @@ struct Args {
 
 }
 
+fn resolve_bool_flag(enable_flag: bool, disable_flag: bool, default_value: bool) -> bool {
+    if enable_flag {
+        true
+    } else if disable_flag {
+        false
+    } else {
+        default_value
+    }
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     let total_start = Instant::now();
@@ -88,27 +98,9 @@ fn main() -> Result<()> {
     });
 
     // Merge CLI args with config defaults (CLI takes priority)
-    let use_log = if args.log {
-        true
-    } else if args.no_log {
-        false
-    } else {
-        config.defaults.log_scale
-    };
-    let use_rolloff = if args.rolloff {
-        true
-    } else if args.no_rolloff {
-        false
-    } else {
-        config.defaults.rolloff
-    };
-    let use_verbose = if args.verbose {
-        true
-    } else if args.no_verbose {
-        false
-    } else {
-        config.defaults.verbose
-    };
+    let use_log = resolve_bool_flag(args.log, args.no_log, config.defaults.log_scale);
+    let use_rolloff = resolve_bool_flag(args.rolloff, args.no_rolloff, config.defaults.rolloff);
+    let use_verbose = resolve_bool_flag(args.verbose, args.no_verbose, config.defaults.verbose);
     let width = args.width.unwrap_or(config.defaults.width);
     let height = args.height.unwrap_or(config.defaults.height);
     
@@ -314,5 +306,51 @@ fn format_bitrate(bitrate: u64) -> String {
         format!("{:.2} Mbps", mbps)
     } else {
         format!("{} kbps", kbps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_bool_flag_honors_default_without_cli_flags() {
+        assert!(resolve_bool_flag(false, false, true));
+        assert!(!resolve_bool_flag(false, false, false));
+    }
+
+    #[test]
+    fn resolve_bool_flag_allows_true_and_false_cli_override() {
+        assert!(resolve_bool_flag(true, false, false));
+        assert!(!resolve_bool_flag(false, true, true));
+    }
+
+    #[test]
+    fn clap_parses_bool_switches_without_explicit_values() {
+        let args = Args::try_parse_from([
+            "spek-cli",
+            "music.flac",
+            "--log",
+            "--rolloff",
+            "--verbose",
+        ])
+        .expect("flags should parse as switches");
+
+        assert!(args.log);
+        assert!(args.rolloff);
+        assert!(args.verbose);
+    }
+
+    #[test]
+    fn clap_override_order_for_positive_and_negative_flags() {
+        let a = Args::try_parse_from(["spek-cli", "music.flac", "--log", "--no-log"])
+            .expect("both flags should parse with last one winning");
+        assert!(!a.log);
+        assert!(a.no_log);
+
+        let b = Args::try_parse_from(["spek-cli", "music.flac", "--no-log", "--log"])
+            .expect("both flags should parse with last one winning");
+        assert!(b.log);
+        assert!(!b.no_log);
     }
 }
