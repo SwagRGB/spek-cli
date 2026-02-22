@@ -150,6 +150,7 @@ How to interpret it correctly:
 ### Analysis Overlays
 
 Overlays are meant to be read one-at-a-time first, then combined if needed.
+The examples below use **grayscale palette + linear scale** (`-p grayscale --no-log`) for clarity.
 
 **Baseline (no analysis overlays):**
 
