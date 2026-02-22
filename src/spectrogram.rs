@@ -166,9 +166,15 @@ fn compute_spectral_rolloff(stft: &StftResult, sample_rate: u32, output_width: u
     
     // Resample to match output width (one value per pixel column)
     let num_frames = rolloff_per_frame.len();
+    let frame_max = num_frames.saturating_sub(1) as f32;
+    let width_max = output_width.saturating_sub(1) as f32;
     (0..output_width as usize)
         .map(|x| {
-            let frame_pos = (x as f32 / output_width as f32) * num_frames as f32;
+            let frame_pos = if output_width <= 1 || num_frames <= 1 {
+                0.0
+            } else {
+                (x as f32 / width_max) * frame_max
+            };
             let frame_idx = (frame_pos as usize).min(num_frames - 1);
             rolloff_per_frame[frame_idx]
         })
@@ -225,10 +231,10 @@ fn render_spectrogram(
     let db_range = max_db - min_db;
     
     // Pre-compute values for inner loop
-    let num_time_frames_f = stft.num_time_frames as f32;
     let num_freq_bins_f = stft.num_freq_bins as f32;
     let height_f = height as f32;
-    let width_f = width as f32;
+    let time_max = (stft.num_time_frames.saturating_sub(1)) as f32;
+    let width_max = width.saturating_sub(1) as f32;
     let freq_ratio = max_freq / min_freq;
     let norm_factor = stft.num_freq_bins as f32 / 2.0;
     
@@ -237,7 +243,11 @@ fn render_spectrogram(
         .into_par_iter()
         .map(|x| {
             // Map pixel x to time frame
-            let time_pos = (x as f32 / width_f) * num_time_frames_f;
+            let time_pos = if width <= 1 || stft.num_time_frames <= 1 {
+                0.0
+            } else {
+                (x as f32 / width_max) * time_max
+            };
             
             // Pre-compute time interpolation indices
             let t0 = time_pos.floor() as usize;
@@ -312,12 +322,20 @@ fn render_spectrogram(
 }
 
 fn create_gradient_map(stops: &[ColorStop], size: usize) -> Vec<Rgb<u8>> {
+    if size == 0 {
+        return Vec::new();
+    }
+    if stops.is_empty() {
+        return vec![Rgb([0, 0, 0]); size];
+    }
+
     let mut map = Vec::with_capacity(size);
     let mut sorted_stops = stops.to_vec();
     sorted_stops.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap());
+    let pos_denom = (size.saturating_sub(1)).max(1) as f32;
     
     for i in 0..size {
-        let pos = i as f32 / (size - 1) as f32;
+        let pos = i as f32 / pos_denom;
         let mut start_stop = &sorted_stops[0];
         let mut end_stop = &sorted_stops[sorted_stops.len() - 1];
         

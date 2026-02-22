@@ -38,8 +38,11 @@ struct Args {
     height: Option<u32>,
 
     /// Use logarithmic frequency scale (better for music analysis)
-    #[arg(long)]
-    log: Option<bool>,
+    #[arg(long, overrides_with = "no_log")]
+    log: bool,
+    /// Force linear frequency scale for this run (override config)
+    #[arg(long = "no-log", overrides_with = "log")]
+    no_log: bool,
 
     /// Color palette for the spectrogram
     #[arg(short = 'p', long, value_enum)]
@@ -54,14 +57,20 @@ struct Args {
     save: Option<PathBuf>,
 
     /// Show timing statistics after processing
-    #[arg(short = 'v', long)]
-    verbose: Option<bool>,
+    #[arg(short = 'v', long, overrides_with = "no_verbose")]
+    verbose: bool,
+    /// Disable timing statistics for this run (override config)
+    #[arg(long = "no-verbose", overrides_with = "verbose")]
+    no_verbose: bool,
 
     /// Show spectral rolloff indicator line. The rolloff frequency is where
     /// 85% of the audio energy is concentrated. Useful for detecting lossy
     /// compression - MP3s typically show a steep rolloff around 16kHz.
-    #[arg(long)]
-    rolloff: Option<bool>,
+    #[arg(long, overrides_with = "no_rolloff")]
+    rolloff: bool,
+    /// Disable spectral rolloff indicator for this run (override config)
+    #[arg(long = "no-rolloff", overrides_with = "rolloff")]
+    no_rolloff: bool,
 
 
 }
@@ -79,17 +88,41 @@ fn main() -> Result<()> {
     });
 
     // Merge CLI args with config defaults (CLI takes priority)
-    let use_log = args.log.unwrap_or(config.defaults.log_scale);
-    let use_rolloff = args.rolloff.unwrap_or(config.defaults.rolloff);
-    let use_verbose = args.verbose.unwrap_or(config.defaults.verbose);
+    let use_log = if args.log {
+        true
+    } else if args.no_log {
+        false
+    } else {
+        config.defaults.log_scale
+    };
+    let use_rolloff = if args.rolloff {
+        true
+    } else if args.no_rolloff {
+        false
+    } else {
+        config.defaults.rolloff
+    };
+    let use_verbose = if args.verbose {
+        true
+    } else if args.no_verbose {
+        false
+    } else {
+        config.defaults.verbose
+    };
     let width = args.width.unwrap_or(config.defaults.width);
     let height = args.height.unwrap_or(config.defaults.height);
     
-    // Handle palette: CLI > config > default
-    let palette = args.palette.unwrap_or_else(|| config::parse_palette(&config.defaults.palette));
-    
-    // Apply palette
-    config.colors.stops = config::get_palette_stops(palette);
+    // Handle palette precedence:
+    // CLI palette override > custom config stops > default palette from config
+    if let Some(palette) = args.palette {
+        config.colors.stops = config::get_palette_stops(palette);
+    } else {
+        let default_stops = config::get_palette_stops(crate::Palette::Audacity);
+        if config.colors.stops.is_empty() || config.colors.stops == default_stops {
+            let palette = config::parse_palette(&config.defaults.palette);
+            config.colors.stops = config::get_palette_stops(palette);
+        }
+    }
 
     if !args.quiet {
         print_header();
@@ -283,5 +316,3 @@ fn format_bitrate(bitrate: u64) -> String {
         format!("{} kbps", kbps)
     }
 }
-
-

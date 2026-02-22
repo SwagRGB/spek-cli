@@ -302,12 +302,20 @@ fn draw_color_bar<F>(
 }
 
 fn create_gradient_map(stops: &[ColorStop], size: usize) -> Vec<Rgb<u8>> {
+    if size == 0 {
+        return Vec::new();
+    }
+    if stops.is_empty() {
+        return vec![Rgb([0, 0, 0]); size];
+    }
+
     let mut map = Vec::with_capacity(size);
     let mut sorted_stops = stops.to_vec();
     sorted_stops.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap());
+    let pos_denom = (size.saturating_sub(1)).max(1) as f32;
     
     for i in 0..size {
-        let pos = i as f32 / (size - 1) as f32;
+        let pos = i as f32 / pos_denom;
         let mut start_stop = &sorted_stops[0];
         let mut end_stop = &sorted_stops[sorted_stops.len() - 1];
         

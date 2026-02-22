@@ -1,27 +1,24 @@
 # spek-cli
 
-A terminal-based acoustic spectrum analyzer (spectrogram) viewer, written in Rust. Designed for checking audio quality (identifying "fake" lossless files) directly from your terminal with a beautiful, professional UI.
+`spek-cli` is a Rust command-line spectrogram viewer for quick audio inspection in the terminal.  
+It is useful for checking frequency content, rolloff behavior, and noise floors across formats.
 
 ![Spectrogram Example - Showing frequency spectrum (0-22kHz) with color bar legend, axis labels, and spectral rolloff indicator](docs/spectrogram_example.png)
 
 ## Features
 
-*   **High-Resolution Spectrograms**: Uses proper STFT processing (parallelized with `rayon`) to visualize audio frequencies.
-*   **Professional Visuals**: 
-    *   **Nerd Icons** integrated UI.
-    *   **Axis Labels** for frequency and time.
-    *   **Color Bar Legend** showing dB scale.
-    *   **Scale Indicator** (Linear/Log).
-*   **Spectral Rolloff Indicator**: Use `--rolloff` to draw a line at the 85% energy threshold—perfect for spotting MP3s transcoded to FLAC (look for a cutoff around 16kHz).
-*   **Multiple Color Palettes**: `audacity`, `magma`, `viridis`, `inferno`, `grayscale`.
-*   **Terminal Graphics**: Supports high-quality image rendering via `viuer`.
-*   **Configurable**: Auto-generating `config.toml`, CLI flags override defaults.
-*   **Broad Format Support**: powered by `symphonia` (FLAC, MP3, WAV, ALAC, AAC, Vorbis, etc.).
-*   **Export**: Save spectrograms to high-res PNG files.
+- High-resolution STFT spectrogram rendering (parallelized with `rayon`).
+- Frequency/time axes and dB color legend on output image.
+- Linear and logarithmic frequency scales.
+- Optional spectral rolloff overlay (`--rolloff`, 85% cumulative energy threshold).
+- Built-in palettes: `audacity`, `magma`, `viridis`, `inferno`, `grayscale`.
+- Custom palette stops via `config.toml`.
+- Broad decode support through `symphonia` (FLAC, MP3, WAV, ALAC, AAC, Vorbis, and more).
+- Save as PNG (`--save`) or display in terminal via `viuer`.
 
 ## Color Palettes
 
-Choose from 5 built-in color schemes to match your preference or use case:
+Choose from 5 built-in color schemes:
 
 <table>
   <tr>
@@ -59,35 +56,32 @@ Choose from 5 built-in color schemes to match your preference or use case:
 
 Use `-p` or `--palette` flag to select: `spek-cli audio.flac -p magma`
 
-
 ## Installation
 
 ### Arch Linux
 
-1.  **Install Rust**:
-    ```bash
-    sudo pacman -S rust
-    ```
-
-2.  **Clone and Build**:
-    ```bash
-    git clone https://github.com/SwagRGB/spek-cli
-    cd spek-cli
-    cargo build --release
-    ```
-
-3.  **Install (Optional)**:
-    ```bash
-    sudo cp target/release/spek-cli /usr/local/bin/spek
-    ```
+1. Install Rust:
+```bash
+sudo pacman -S rust
+```
+2. Clone and build:
+```bash
+git clone https://github.com/SwagRGB/spek-cli
+cd spek-cli
+cargo build --release
+```
+3. Install (optional):
+```bash
+sudo cp target/release/spek-cli /usr/local/bin/spek-cli
+```
 
 ### Other Distributions
 
-Ensure you have `cargo` installed (usually via `rustup`), then build from source as shown above.
+Install Rust via `rustup`, then build from source with the same commands.
 
 ## Usage
 
-Basic usage (defaults to linear scale):
+Basic usage:
 ```bash
 spek-cli path/to/audio.flac
 ```
@@ -96,66 +90,81 @@ spek-cli path/to/audio.flac
 
 | Flag | Description |
 |------|-------------|
-| `-w, --width <PX>` | Width of the output image in pixels (default: 2048) |
-| `-H, --height <PX>` | Height of the output image in pixels (default: 1024) |
-| `--log` | Use **logarithmic** frequency scale (recommended for music analysis) |
-| `-p, --palette <NAME>` | Choose color palette: `audacity`, `magma`, `viridis`, `inferno`, `grayscale` |
-| `-q, --quiet` | Quiet mode (suppress progress bars and output) |
+| `-w, --width <PX>` | Output width in pixels |
+| `-H, --height <PX>` | Output height in pixels |
+| `--log` | Use logarithmic frequency scale |
+| `--no-log` | Force **linear** frequency scale for this run (overrides config) |
+| `-p, --palette <NAME>` | Built-in palette: `audacity`, `magma`, `viridis`, `inferno`, `grayscale` |
+| `-q, --quiet` | Suppress progress and metadata output |
 | `-s, --save <FILE>` | Save spectrogram to PNG file instead of displaying |
 | `-v, --verbose` | Show timing statistics after processing |
+| `--no-verbose` | Disable timing statistics for this run (overrides config) |
 | `--rolloff` | Show **spectral rolloff** indicator line (85% energy threshold) |
+| `--no-rolloff` | Disable spectral rolloff indicator for this run (overrides config) |
 
 ### Examples
 
-**Analyze a file with log scale and rolloff indicator:**
+Analyze with logarithmic scale and rolloff:
 ```bash
 spek-cli music.flac --log --rolloff
 ```
 
-**Save a high-res spectrogram with Magma palette:**
+Save a high-resolution PNG with Magma palette:
 ```bash
 spek-cli music.flac -p magma -w 3000 -s output.png
 ```
 
-**Batch processing (quiet mode):**
+Batch-style run (quiet mode):
 ```bash
 spek-cli music.flac -q -s spectrogram.png
+```
+
+Temporarily override config defaults set to `true`:
+```bash
+spek-cli music.flac --no-log --no-rolloff --no-verbose
 ```
 
 ## Understanding the Spectrogram
 
 ### Spectral Rolloff Indicator
 
-The `--rolloff` flag displays a yellow line showing where 85% of the audio energy is concentrated. This helps visualize the frequency content distribution of your audio files.
+`--rolloff` draws a line at the frequency below which 85% of frame energy is contained.
 
 ![Rolloff Indicator Example](docs/rolloff_example.png)
 
-The rolloff line position can indicate:
-- **High rolloff (18-22kHz):** Full frequency spectrum preservation
-- **Medium rolloff (16-18kHz):** Moderate high-frequency content
-- **Low rolloff (<16kHz):** Limited high-frequency range
+How to interpret it correctly:
+- Lower rolloff often means less high-frequency energy.
+- A sharp cutoff can indicate bandwidth-limited content (common in lossy sources).
+- Rolloff alone is not proof of codec quality; use it with the full spectrogram pattern and source context.
+- Absolute numbers depend on sample rate, mastering, and content type.
 
 ### Decibel (dB) Scale
-The color bar on the right shows intensity in Decibels (dBFS):
-- **0 dB (Top):** Maximum loudness (clipping point).
-- **-100 dB (Bottom):** Near silence / noise floor.
+
+The color bar represents relative spectral intensity in dB:
+- Near `0 dB`: strongest components.
+- Near `-100 dB`: very low-level content/noise floor.
 
 ## Configuration
 
-`spek-cli` automatically creates a config file at `~/.config/spek/config.toml` on first run. You can edit this file to change defaults.
+On first run, `spek-cli` creates:
+
+`~/.config/spek/config.toml`
+
+CLI flags override config for that run, including explicit disable flags (`--no-log`, `--no-rolloff`, `--no-verbose`).
 
 ### Example Config
 ```toml
 [defaults]
 width = 2048
-height = 1024
-log_scale = false      # Set true to always use log scale
-palette = "audacity"   # Default palette
-rolloff = false        # Set true to always show rolloff line
+height = 1024 
+log_scale = false      # true => log scale by default
+palette = "audacity"   # built-in default palette name
+rolloff = false        # true => show rolloff by default
 verbose = false
 
 [colors]
-# Custom palette example (uncomment in your config to use)
+# Optional custom palette stops.
+# If provided and non-empty, these are used unless CLI palette is explicitly set.
 # stops = [
 #     { position = 0.0, color = "#000000" },
 #     { position = 1.0, color = "#FFFFFF" }
@@ -164,4 +173,5 @@ verbose = false
 
 ## Terminal Support
 
-For the best experience, use a terminal that supports the **Kitty Graphics Protocol** (Kitty, WezTerm) or **Sixel** (Alacritty with patches, mlterm). `spek-cli` will fallback to block characters if graphics aren't supported.
+For best inline rendering, use a terminal with image protocol support (for example Kitty or WezTerm).  
+You can always save output to PNG via `--save` if terminal image rendering is limited.

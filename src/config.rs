@@ -71,7 +71,7 @@ pub struct ColorConfig {
     pub stops: Vec<ColorStop>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub struct ColorStop {
     pub position: f32, // 0.0 to 1.0
     pub color: String, // Hex code "#RRGGBB"
