@@ -10,7 +10,15 @@ use std::sync::Arc;
 pub struct SpectrogramResult {
     pub image: RgbImage,
     pub rolloff_frequencies: Option<Vec<f32>>, // Hz per time frame
+    pub overlay_analysis: Option<OverlayAnalysis>, // Per-frame analysis vectors for overlays
     pub stft: StftResult, // For quality analysis
+}
+
+#[derive(Debug, Clone)]
+pub struct OverlayAnalysis {
+    pub spectral_centroid_hz: Vec<f32>,
+    pub spectral_rms: Vec<f32>,
+    pub peak_frequency_hz: Vec<f32>,
 }
 
 pub fn generate_spectrogram(
@@ -22,6 +30,7 @@ pub fn generate_spectrogram(
     linear: bool,
     quiet: bool,
     compute_rolloff: bool,
+    compute_overlays: bool,
 ) -> Result<SpectrogramResult> {
     let window_size = 2048;
     let overlap = 0.75; // 75% overlap
@@ -40,6 +49,11 @@ pub fn generate_spectrogram(
     } else {
         None
     };
+    let overlay_analysis = if compute_overlays {
+        Some(compute_overlay_analysis(&stft_result, sample_rate))
+    } else {
+        None
+    };
     
     // Step 3: Render to image
     let img = render_spectrogram(&stft_result, sample_rate, width, height, config, linear, quiet)?;
@@ -47,6 +61,7 @@ pub fn generate_spectrogram(
     Ok(SpectrogramResult {
         image: img,
         rolloff_frequencies,
+        overlay_analysis,
         stft: stft_result,
     })
 }
@@ -179,6 +194,61 @@ fn compute_spectral_rolloff(stft: &StftResult, sample_rate: u32, output_width: u
             rolloff_per_frame[frame_idx]
         })
         .collect()
+}
+
+fn compute_overlay_analysis(stft: &StftResult, sample_rate: u32) -> OverlayAnalysis {
+    let nyquist = sample_rate as f32 / 2.0;
+    let bin_to_hz = |bin: usize| (bin as f32 / stft.num_freq_bins as f32) * nyquist;
+
+    let per_frame: Vec<(f32, f32, f32)> = stft
+        .magnitudes
+        .par_iter()
+        .map(|frame| {
+            let sum_mag: f32 = frame.iter().sum();
+            let sum_sq: f32 = frame.iter().map(|m| m * m).sum();
+            let rms = if frame.is_empty() {
+                0.0
+            } else {
+                (sum_sq / frame.len() as f32).sqrt()
+            };
+
+            if sum_mag <= 1e-10 {
+                return (0.0, rms, 0.0);
+            }
+
+            let centroid_hz = frame
+                .iter()
+                .enumerate()
+                .map(|(bin, &mag)| bin_to_hz(bin) * mag)
+                .sum::<f32>()
+                / sum_mag;
+
+            let peak_bin = frame
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            let peak_hz = bin_to_hz(peak_bin);
+
+            (centroid_hz, rms, peak_hz)
+        })
+        .collect();
+
+    let mut spectral_centroid_hz = Vec::with_capacity(per_frame.len());
+    let mut spectral_rms = Vec::with_capacity(per_frame.len());
+    let mut peak_frequency_hz = Vec::with_capacity(per_frame.len());
+    for (centroid, rms, peak) in per_frame {
+        spectral_centroid_hz.push(centroid);
+        spectral_rms.push(rms);
+        peak_frequency_hz.push(peak);
+    }
+
+    OverlayAnalysis {
+        spectral_centroid_hz,
+        spectral_rms,
+        peak_frequency_hz,
+    }
 }
 
 fn render_spectrogram(
@@ -440,5 +510,81 @@ mod tests {
         let right = img.get_pixel(1, 0).0[0];
 
         assert!(right > left, "right edge should reflect the final, stronger frame");
+    }
+
+    #[test]
+    fn overlay_analysis_vectors_match_frame_count() {
+        let stft = StftResult {
+            magnitudes: vec![vec![0.0, 1.0, 0.0], vec![0.0, 0.0, 1.0], vec![1.0, 0.0, 0.0]],
+            num_time_frames: 3,
+            num_freq_bins: 3,
+        };
+
+        let overlays = compute_overlay_analysis(&stft, 48_000);
+        assert_eq!(overlays.spectral_centroid_hz.len(), 3);
+        assert_eq!(overlays.spectral_rms.len(), 3);
+        assert_eq!(overlays.peak_frequency_hz.len(), 3);
+    }
+
+    #[test]
+    fn overlay_analysis_tracks_peak_frequency_by_frame() {
+        let stft = StftResult {
+            magnitudes: vec![
+                vec![0.1, 1.0, 0.2],
+                vec![0.1, 0.2, 1.0],
+                vec![1.0, 0.2, 0.1],
+            ],
+            num_time_frames: 3,
+            num_freq_bins: 3,
+        };
+        let overlays = compute_overlay_analysis(&stft, 48_000);
+
+        let nyquist = 24_000.0f32;
+        let bin1 = (1.0 / 3.0) * nyquist;
+        let bin2 = (2.0 / 3.0) * nyquist;
+
+        assert!((overlays.peak_frequency_hz[0] - bin1).abs() < 1.0);
+        assert!((overlays.peak_frequency_hz[1] - bin2).abs() < 1.0);
+        assert!(overlays.peak_frequency_hz[2] < 1.0);
+        assert!(overlays.spectral_rms.iter().all(|v| *v > 0.0));
+    }
+
+    #[test]
+    fn overlay_analysis_values_stay_in_valid_ranges() {
+        let stft = StftResult {
+            magnitudes: vec![
+                vec![0.2, 0.5, 0.8, 0.1],
+                vec![0.9, 0.3, 0.2, 0.1],
+                vec![0.0, 0.1, 0.0, 1.0],
+            ],
+            num_time_frames: 3,
+            num_freq_bins: 4,
+        };
+        let overlays = compute_overlay_analysis(&stft, 48_000);
+        let nyquist = 24_000.0f32;
+
+        assert!(overlays
+            .spectral_centroid_hz
+            .iter()
+            .all(|v| *v >= 0.0 && *v <= nyquist));
+        assert!(overlays
+            .peak_frequency_hz
+            .iter()
+            .all(|v| *v >= 0.0 && *v <= nyquist));
+        assert!(overlays.spectral_rms.iter().all(|v| *v >= 0.0));
+    }
+
+    #[test]
+    fn generate_spectrogram_gates_overlay_analysis_by_flag() {
+        let cfg = grayscale_config();
+        let samples = vec![0.0f32; 4096];
+
+        let without = generate_spectrogram(&samples, 48_000, 32, 16, &cfg, true, true, false, false)
+            .expect("spectrogram generation without overlays should succeed");
+        assert!(without.overlay_analysis.is_none());
+
+        let with = generate_spectrogram(&samples, 48_000, 32, 16, &cfg, true, true, false, true)
+            .expect("spectrogram generation with overlays should succeed");
+        assert!(with.overlay_analysis.is_some());
     }
 }

@@ -72,6 +72,18 @@ struct Args {
     #[arg(long = "no-rolloff", overrides_with = "rolloff")]
     no_rolloff: bool,
 
+    /// Draw spectral centroid overlay line
+    #[arg(long)]
+    overlay_centroid: bool,
+
+    /// Draw RMS/loudness overlay line
+    #[arg(long)]
+    overlay_rms: bool,
+
+    /// Draw peak-frequency overlay line
+    #[arg(long)]
+    overlay_peak: bool,
+
 
 }
 
@@ -101,6 +113,10 @@ fn main() -> Result<()> {
     let use_log = resolve_bool_flag(args.log, args.no_log, config.defaults.log_scale);
     let use_rolloff = resolve_bool_flag(args.rolloff, args.no_rolloff, config.defaults.rolloff);
     let use_verbose = resolve_bool_flag(args.verbose, args.no_verbose, config.defaults.verbose);
+    let show_overlay_centroid = args.overlay_centroid;
+    let show_overlay_rms = args.overlay_rms;
+    let show_overlay_peak = args.overlay_peak;
+    let compute_overlays = show_overlay_centroid || show_overlay_rms || show_overlay_peak;
     let width = args.width.unwrap_or(config.defaults.width);
     let height = args.height.unwrap_or(config.defaults.height);
     
@@ -148,17 +164,29 @@ fn main() -> Result<()> {
         !use_log,  // linear = !log
         args.quiet,
         use_rolloff,
+        compute_overlays,
     )?;
     let stft_time = stft_start.elapsed();
+
+    let spectrogram::SpectrogramResult {
+        image,
+        rolloff_frequencies,
+        overlay_analysis,
+        ..
+    } = spectrogram_result;
 
     let render_start = Instant::now();
     let render_options = render::RenderOptions {
         linear: !use_log,
         show_rolloff: use_rolloff,
-        rolloff_frequencies: spectrogram_result.rolloff_frequencies,
+        rolloff_frequencies,
+        overlay_analysis,
+        show_overlay_centroid,
+        show_overlay_rms,
+        show_overlay_peak,
     };
     let final_img = render::prepare_final_image(
-        spectrogram_result.image, 
+        image,
         audio_data.sample_rate, 
         audio_data.duration_secs, 
         &config, 
@@ -352,5 +380,21 @@ mod tests {
             .expect("both flags should parse with last one winning");
         assert!(b.log);
         assert!(!b.no_log);
+    }
+
+    #[test]
+    fn clap_parses_overlay_flags() {
+        let args = Args::try_parse_from([
+            "spek-cli",
+            "music.flac",
+            "--overlay-centroid",
+            "--overlay-rms",
+            "--overlay-peak",
+        ])
+        .expect("overlay flags should parse");
+
+        assert!(args.overlay_centroid);
+        assert!(args.overlay_rms);
+        assert!(args.overlay_peak);
     }
 }

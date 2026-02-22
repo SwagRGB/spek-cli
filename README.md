@@ -11,6 +11,7 @@ It is useful for checking frequency content, rolloff behavior, and noise floors 
 - Frequency/time axes and dB color legend on output image.
 - Linear and logarithmic frequency scales.
 - Optional spectral rolloff overlay (`--rolloff`, 85% cumulative energy threshold).
+- Optional analysis overlays: spectral centroid, RMS/loudness trace, and peak frequency.
 - Built-in palettes: `audacity`, `magma`, `viridis`, `inferno`, `grayscale`.
 - Custom palette stops via `config.toml`.
 - Broad decode support through `symphonia` (FLAC, MP3, WAV, ALAC, AAC, Vorbis, and more).
@@ -101,6 +102,9 @@ spek-cli path/to/audio.flac
 | `--no-verbose` | Disable timing statistics for this run (overrides config) |
 | `--rolloff` | Show **spectral rolloff** indicator line (85% energy threshold) |
 | `--no-rolloff` | Disable spectral rolloff indicator for this run (overrides config) |
+| `--overlay-centroid` | Draw spectral centroid overlay line |
+| `--overlay-rms` | Draw RMS/loudness overlay line |
+| `--overlay-peak` | Draw peak-frequency overlay line |
 
 ### Examples
 
@@ -124,6 +128,11 @@ Temporarily override config defaults set to `true`:
 spek-cli music.flac --no-log --no-rolloff --no-verbose
 ```
 
+Enable all analysis overlays:
+```bash
+spek-cli music.flac --overlay-centroid --overlay-rms --overlay-peak --save overlays.png
+```
+
 ## Understanding the Spectrogram
 
 ### Spectral Rolloff Indicator
@@ -137,6 +146,57 @@ How to interpret it correctly:
 - A sharp cutoff can indicate bandwidth-limited content (common in lossy sources).
 - Rolloff alone is not proof of codec quality; use it with the full spectrogram pattern and source context.
 - Absolute numbers depend on sample rate, mastering, and content type.
+
+### Analysis Overlays
+
+Overlays are meant to be read one-at-a-time first, then combined if needed.
+
+**Baseline (no analysis overlays):**
+
+![Baseline Spectrogram](docs/overlay_base.png)
+
+**1) Spectral Centroid (`--overlay-centroid`)**
+
+![Centroid Overlay](docs/overlay_centroid.png)
+
+What it is:
+- Frequency "center of mass" of each frame.
+
+Why use it:
+- Tracks overall brightness/dullness trend over time.
+- Useful for spotting sections that become darker/brighter in tone.
+
+**2) Peak Frequency (`--overlay-peak`)**
+
+![Peak Overlay](docs/overlay_peak.png)
+
+What it is:
+- Frequency of the strongest spectral bin per frame.
+
+Why use it:
+- Tracks dominant tonal content or resonant peaks.
+- Useful for seeing lead-note movement and strong narrow-band energy.
+
+**3) RMS / Loudness Trend (`--overlay-rms`)**
+
+![RMS Overlay](docs/overlay_rms.png)
+
+What it is:
+- Frame-level RMS energy trend, plotted as a relative line.
+
+Why use it:
+- Visualizes dynamics between quieter and louder sections.
+- Useful for quick macro-level loudness contour checks.
+
+Notes:
+- RMS is normalized within the current file; do not compare its absolute y-position across files.
+- Overlay lines are guides, not replacements for reading full spectrogram texture.
+
+**All overlays together (with legend):**
+
+![All Overlays](docs/overlay_all.png)
+
+Combined mode is useful for deeper inspection, but can look busy. Start with one overlay, then add others as needed.
 
 ### Decibel (dB) Scale
 

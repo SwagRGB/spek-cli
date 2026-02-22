@@ -6,17 +6,27 @@ use rusttype::{Font, Scale};
 use std::process::Command;
 use std::path::PathBuf;
 use crate::config::{Config, ColorStop};
+use crate::spectrogram::OverlayAnalysis;
 
 /// Layout constants
 const LEGEND_WIDTH: u32 = 60;       // Width of color bar on right
 const LEGEND_PADDING: u32 = 10;      // Padding around legend
 const LABEL_MARGIN: i32 = 50;        // Margin to avoid label overlap
+const OVERLAY_ALPHA: f32 = 0.65;
+const OVERLAY_THICKNESS_CENTROID: u32 = 2;
+const OVERLAY_THICKNESS_PEAK: u32 = 2;
+const OVERLAY_THICKNESS_RMS: u32 = 2;
+const OVERLAY_RMS_BAND_TOP: f32 = 0.72; // Draw RMS in lower 28% to reduce clutter
 
 /// Rendering options for the final image
 pub struct RenderOptions {
     pub linear: bool,
     pub show_rolloff: bool,
     pub rolloff_frequencies: Option<Vec<f32>>, // Hz per time frame
+    pub overlay_analysis: Option<OverlayAnalysis>, // Per-frame analysis vectors
+    pub show_overlay_centroid: bool,
+    pub show_overlay_rms: bool,
+    pub show_overlay_peak: bool,
 }
 
 /// Prepare the final image with overlays and optional color bar
@@ -55,6 +65,9 @@ pub fn prepare_final_image(
     let outline_color = Rgb([0, 0, 0]);
     let line_color = Rgb([200, 200, 200]); 
     let rolloff_color = Rgb([255, 200, 50]); // Yellow/orange for rolloff line
+    let centroid_color = Rgb([70, 220, 255]);
+    let peak_color = Rgb([255, 80, 210]);
+    let rms_color = Rgb([100, 255, 120]);
     
     // Helper to draw outlined text
     let draw_outlined_text = |img: &mut RgbImage, text: &str, x: i32, y: i32, s: Scale| {
@@ -115,6 +128,36 @@ pub fn prepare_final_image(
                 nyquist, 
                 options.linear, 
                 rolloff_color
+            );
+        }
+    }
+
+    if options.show_overlay_centroid || options.show_overlay_rms || options.show_overlay_peak {
+        if let Some(ref overlays) = options.overlay_analysis {
+            draw_analysis_overlays(
+                &mut img,
+                overlays,
+                spec_width,
+                spec_height,
+                nyquist,
+                options.linear,
+                options.show_overlay_centroid,
+                options.show_overlay_rms,
+                options.show_overlay_peak,
+                centroid_color,
+                rms_color,
+                peak_color,
+            );
+            draw_overlay_legend(
+                &mut img,
+                spec_width,
+                options.show_overlay_centroid,
+                options.show_overlay_rms,
+                options.show_overlay_peak,
+                centroid_color,
+                rms_color,
+                peak_color,
+                &|img, text, x, y| draw_outlined_text(img, text, x, y, small_scale),
             );
         }
     }
@@ -262,6 +305,248 @@ fn draw_rolloff_line(
     }
 }
 
+fn draw_analysis_overlays(
+    img: &mut RgbImage,
+    overlays: &OverlayAnalysis,
+    width: u32,
+    height: u32,
+    nyquist: f32,
+    linear: bool,
+    show_centroid: bool,
+    show_rms: bool,
+    show_peak: bool,
+    centroid_color: Rgb<u8>,
+    rms_color: Rgb<u8>,
+    peak_color: Rgb<u8>,
+) {
+    if show_centroid {
+        let centroid = resample_to_width(&overlays.spectral_centroid_hz, width);
+        draw_frequency_series(
+            img,
+            &centroid,
+            width,
+            height,
+            nyquist,
+            linear,
+            centroid_color,
+            OVERLAY_THICKNESS_CENTROID,
+            OVERLAY_ALPHA,
+        );
+    }
+
+    if show_peak {
+        let peak = resample_to_width(&overlays.peak_frequency_hz, width);
+        draw_frequency_series(
+            img,
+            &peak,
+            width,
+            height,
+            nyquist,
+            linear,
+            peak_color,
+            OVERLAY_THICKNESS_PEAK,
+            OVERLAY_ALPHA,
+        );
+    }
+
+    if show_rms {
+        let rms = resample_to_width(&overlays.spectral_rms, width);
+        draw_normalized_series(
+            img,
+            &rms,
+            width,
+            height,
+            rms_color,
+            OVERLAY_THICKNESS_RMS,
+            OVERLAY_ALPHA,
+        );
+    }
+}
+
+fn draw_overlay_legend<F>(
+    img: &mut RgbImage,
+    spec_width: u32,
+    show_centroid: bool,
+    show_rms: bool,
+    show_peak: bool,
+    centroid_color: Rgb<u8>,
+    rms_color: Rgb<u8>,
+    peak_color: Rgb<u8>,
+    draw_text: &F,
+) where F: Fn(&mut RgbImage, &str, i32, i32) {
+    let panel_w = 170i32;
+    let panel_x = (spec_width as i32 - panel_w - 8).max(8);
+    let mut y = 22i32;
+
+    let entries = [
+        (show_centroid, "Centroid", centroid_color),
+        (show_peak, "Peak", peak_color),
+        (show_rms, "RMS", rms_color),
+    ];
+
+    for (enabled, label, color) in entries {
+        if !enabled {
+            continue;
+        }
+        draw_filled_rect_mut(img, Rect::at(panel_x, y + 2).of_size(14, 6), color);
+        draw_text(img, label, panel_x + 20, y - 2);
+        y += 16;
+    }
+}
+
+fn resample_to_width(values: &[f32], width: u32) -> Vec<f32> {
+    if width == 0 || values.is_empty() {
+        return Vec::new();
+    }
+
+    let num_values = values.len();
+    let width_max = width.saturating_sub(1) as f32;
+    let value_max = num_values.saturating_sub(1) as f32;
+
+    (0..width as usize)
+        .map(|x| {
+            let pos = if width <= 1 || num_values <= 1 {
+                0.0
+            } else {
+                (x as f32 / width_max) * value_max
+            };
+            let idx = (pos as usize).min(num_values - 1);
+            values[idx]
+        })
+        .collect()
+}
+
+fn draw_frequency_series(
+    img: &mut RgbImage,
+    values_hz: &[f32],
+    width: u32,
+    height: u32,
+    nyquist: f32,
+    linear: bool,
+    color: Rgb<u8>,
+    thickness: u32,
+    alpha: f32,
+) {
+    let min_freq = 20.0f32;
+    let height_f = height as f32;
+    let width_max = width.saturating_sub(1) as f32;
+    let x_denom = (values_hz.len().saturating_sub(1)).max(1) as f32;
+    let mut prev_point: Option<(f32, f32)> = None;
+
+    for (i, &freq_raw) in values_hz.iter().enumerate() {
+        let freq = freq_raw.max(0.0).min(nyquist);
+        let x = if width <= 1 || values_hz.len() <= 1 {
+            0.0
+        } else {
+            (i as f32 / x_denom) * width_max
+        };
+
+        let y = if linear {
+            let y_ratio = freq / nyquist.max(1e-6);
+            height_f - 1.0 - (y_ratio * (height_f - 1.0))
+        } else if freq < min_freq {
+            height_f - 1.0
+        } else {
+            let y_ratio = (freq / min_freq).log10() / (nyquist / min_freq).log10();
+            height_f - 1.0 - (y_ratio * (height_f - 1.0))
+        };
+
+        let y = y.max(0.0).min(height_f - 1.0);
+        if let Some((px, py)) = prev_point {
+            draw_blended_line(img, px, py, x, y, color, thickness, alpha);
+        }
+        prev_point = Some((x, y));
+    }
+}
+
+fn draw_normalized_series(
+    img: &mut RgbImage,
+    values: &[f32],
+    width: u32,
+    height: u32,
+    color: Rgb<u8>,
+    thickness: u32,
+    alpha: f32,
+) {
+    if values.is_empty() || width == 0 || height == 0 {
+        return;
+    }
+
+    let min_v = values
+        .iter()
+        .fold(f32::INFINITY, |acc, &v| if v < acc { v } else { acc });
+    let max_v = values
+        .iter()
+        .fold(f32::NEG_INFINITY, |acc, &v| if v > acc { v } else { acc });
+    let range = (max_v - min_v).max(1e-9);
+    let height_f = height as f32;
+    let width_max = width.saturating_sub(1) as f32;
+    let x_denom = (values.len().saturating_sub(1)).max(1) as f32;
+
+    let mut prev_point: Option<(f32, f32)> = None;
+    for (i, &v) in values.iter().enumerate() {
+        let norm = ((v - min_v) / range).max(0.0).min(1.0);
+        let x = if width <= 1 || values.len() <= 1 {
+            0.0
+        } else {
+            (i as f32 / x_denom) * width_max
+        };
+        let y_min = height_f * OVERLAY_RMS_BAND_TOP;
+        let y = (height_f - 1.0) - (norm * ((height_f - 1.0) - y_min));
+        if let Some((px, py)) = prev_point {
+            draw_blended_line(img, px, py, x, y, color, thickness, alpha);
+        }
+        prev_point = Some((x, y));
+    }
+}
+
+fn draw_blended_line(
+    img: &mut RgbImage,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: Rgb<u8>,
+    thickness: u32,
+    alpha: f32,
+) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
+    let radius = (thickness.saturating_sub(1) / 2) as i32;
+
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = x0 + dx * t;
+        let y = y0 + dy * t;
+        let cx = x.round() as i32;
+        let cy = y.round() as i32;
+
+        for oy in -radius..=radius {
+            for ox in -radius..=radius {
+                blend_pixel(img, cx + ox, cy + oy, color, alpha);
+            }
+        }
+    }
+}
+
+fn blend_pixel(img: &mut RgbImage, x: i32, y: i32, color: Rgb<u8>, alpha: f32) {
+    if x < 0 || y < 0 {
+        return;
+    }
+    let (x, y) = (x as u32, y as u32);
+    if x >= img.width() || y >= img.height() {
+        return;
+    }
+
+    let a = alpha.clamp(0.0, 1.0);
+    let mut p = *img.get_pixel(x, y);
+    p.0[0] = ((p.0[0] as f32 * (1.0 - a)) + (color.0[0] as f32 * a)) as u8;
+    p.0[1] = ((p.0[1] as f32 * (1.0 - a)) + (color.0[1] as f32 * a)) as u8;
+    p.0[2] = ((p.0[2] as f32 * (1.0 - a)) + (color.0[2] as f32 * a)) as u8;
+    img.put_pixel(x, y, p);
+}
+
 fn draw_color_bar<F>(
     img: &mut RgbImage,
     stops: &[ColorStop],
@@ -395,4 +680,54 @@ fn get_system_font_path() -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spectrogram::OverlayAnalysis;
+
+    #[test]
+    fn resample_to_width_includes_last_value_at_right_edge() {
+        let values = vec![10.0, 20.0, 30.0, 40.0, 50.0];
+        let out = resample_to_width(&values, 3);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0], 10.0);
+        assert_eq!(out[2], 50.0);
+    }
+
+    #[test]
+    fn resample_to_width_handles_small_and_empty_inputs() {
+        assert!(resample_to_width(&[], 10).is_empty());
+        assert!(resample_to_width(&[1.0, 2.0], 0).is_empty());
+        assert_eq!(resample_to_width(&[7.0], 4), vec![7.0, 7.0, 7.0, 7.0]);
+    }
+
+    #[test]
+    fn draw_analysis_overlays_changes_pixels_when_enabled() {
+        let mut img = RgbImage::from_pixel(16, 8, Rgb([0, 0, 0]));
+        let overlays = OverlayAnalysis {
+            spectral_centroid_hz: vec![1000.0, 2000.0, 3000.0, 4000.0],
+            spectral_rms: vec![0.1, 0.4, 0.2, 0.8],
+            peak_frequency_hz: vec![500.0, 3000.0, 6000.0, 1000.0],
+        };
+
+        draw_analysis_overlays(
+            &mut img,
+            &overlays,
+            16,
+            8,
+            24_000.0,
+            true,
+            true,
+            true,
+            true,
+            Rgb([70, 220, 255]),
+            Rgb([100, 255, 120]),
+            Rgb([255, 80, 210]),
+        );
+
+        let changed = img.pixels().any(|p| p.0 != [0, 0, 0]);
+        assert!(changed, "overlay rendering should draw non-black pixels");
+    }
 }
